@@ -1,0 +1,111 @@
+{
+  "rules": [
+    {
+      "ruleId": "security_sensitive_words",
+      "name": "敏感词过滤",
+      "type": "blocklist",
+      "scope": "security",
+      "action": "reject",
+      "priority": 10,
+      "enabled": true,
+      "config": {
+        "words": ["广告", "推销", "代写", "代做", "兼职", "刷单", "赌博", "博彩"]
+      },
+      "description": "过滤敏感词汇，保护社区环境"
+    },
+    {
+      "ruleId": "content_length_limit",
+      "name": "内容长度限制",
+      "type": "length",
+      "scope": "content",
+      "action": "adjust",
+      "priority": 20,
+      "enabled": true,
+      "config": {
+        "minLength": 10,
+        "maxLength": 10000
+      },
+      "description": "限制内容长度在10-10000字符之间"
+    },
+    {
+      "ruleId": "content_quality_check",
+      "name": "内容质量检测",
+      "type": "quality",
+      "scope": "content",
+      "action": "reject",
+      "priority": 15,
+      "enabled": true,
+      "config": {
+        "minScore": 0.3
+      },
+      "description": "拒绝低质量内容"
+    },
+    {
+      "ruleId": "behavior_rate_limit",
+      "name": "操作频率限制",
+      "type": "rate_limit",
+      "scope": "behavior",
+      "action": "reject",
+      "priority": 30,
+      "enabled": true,
+      "config": {
+        "maxCount": 10,
+        "windowSeconds": 3600
+      },
+      "description": "每小时最多10次操作"
+    },
+    {
+      "ruleId": "behavior_cooldown",
+      "name": "操作冷却时间",
+      "type": "cooldown",
+      "scope": "behavior",
+      "action": "reject",
+      "priority": 35,
+      "enabled": true,
+      "config": {
+        "intervalSeconds": 300
+      },
+      "description": "操作间隔至少5分钟"
+    },
+    {
+      "ruleId": "behavior_daily_limit",
+      "name": "每日发帖限制",
+      "type": "daily_limit",
+      "scope": "behavior",
+      "action": "reject",
+      "priority": 25,
+      "enabled": true,
+      "config": {
+        "maxCount": 20
+      },
+      "description": "每日最多发帖20次"
+    },
+    {
+      "ruleId": "content_similarity_check",
+      "name": "内容重复检测",
+      "type": "similarity",
+      "scope": "content",
+      "action": "reject",
+      "priority": 40,
+      "enabled": true,
+      "config": {
+        "threshold": 0.85
+      },
+      "description": "拒绝高度重复的内容"
+    },
+    {
+      "ruleId": "content_pattern_check",
+      "name": "内容模式检测",
+      "type": "pattern",
+      "scope": "content",
+      "action": "warn",
+      "priority": 50,
+      "enabled": true,
+      "config": {
+        "patterns": ["[\\d\\s\\-\\(\\)]{20,}", "(.)\\1{10,}"],
+        "matchMode": "any"
+      },
+      "description": "检测可疑内容模式"
+    }
+  ]
+}
