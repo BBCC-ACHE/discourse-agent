@@ -5,11 +5,8 @@ from app.agents.base import BaseAgent, AgentContext
 from app.models.domain.action import Action, ActionResult
 from app.models.enums.actionType import ActionType
 from app.models.enums.sentiment import SentimentType
-
-
-# 常量定义
-SENTIMENT_ANALYSIS_TOPICS_LIMIT = 10 # 情绪分析话题限制
-DEFAULT_USER_ACTIVITY_THRESHOLD = 5 # 默认用户活跃阈值
+from app.config import settings
+from app.utils.skillLoader import loadSkillContent
 
 
 @dataclass
@@ -54,6 +51,7 @@ class AnalyticsAgent(BaseAgent):
         llmService: Optional[Any] = None,
         ruleEngine: Optional[Any] = None,
         discourseClient: Optional[Any] = None,
+        skillName: Optional[str] = None,
     ):
         """
         初始化数据分析智能体
@@ -62,6 +60,7 @@ class AnalyticsAgent(BaseAgent):
             llmService: LLM服务实例
             ruleEngine: 规则引擎实例
             discourseClient: Discourse API 客户端
+            skillName: 专属 Skill 名称（默认从配置读取）
         """
         super().__init__(
             name="AnalyticsAgent",
@@ -69,6 +68,7 @@ class AnalyticsAgent(BaseAgent):
             ruleEngine=ruleEngine,
         )
         self.discourseClient = discourseClient
+        self.skillName = skillName or settings.getSkill("analyticsAgent", "analytics-agent-skill")
         self.supportedActionTypes = [ActionType.ANALYZE_SENTIMENT]
     
     async def decide(self, context: AgentContext) -> list[Action]:
@@ -131,7 +131,11 @@ class AnalyticsAgent(BaseAgent):
             allPosts = await self._fetchPostsFromTopics(topics)
             activeUserCount = self._countActiveUsers(allPosts)
             
-            hotTopics = [str(t.get("title", "")) for t in topics[:5]]
+            # 支持 TopicInfo 对象和字典两种格式
+            hotTopics = []
+            for t in topics[:5]:
+                title = getattr(t, 'title', None) or (t.get('title', '') if isinstance(t, dict) else '')
+                hotTopics.append(str(title))
             
             insights = await self._generateInsights(sentiment, activeUserCount, hotTopics)
             
@@ -151,7 +155,7 @@ class AnalyticsAgent(BaseAgent):
         分析社区情绪
         
         Args:
-            topics: 话题列表
+            topics: 话题列表 (TopicInfo 对象或字典)
             
         Returns:
             情绪类型
@@ -159,10 +163,29 @@ class AnalyticsAgent(BaseAgent):
         if not self.llmService or not topics:
             return SentimentType.NEUTRAL
         
-        titles = [str(t.get("title", "")) for t in topics[:SENTIMENT_ANALYSIS_TOPICS_LIMIT]]
+        # 支持 TopicInfo 对象和字典两种格式
+        # 从配置读取话题限制数
+        topicsLimit = settings.getMonitor("topicsLimit", 20)
+        sentimentLimit = min(10, topicsLimit)
         
-        prompt = f"""
+        titles = []
+        for t in topics[:sentimentLimit]:
+            title = getattr(t, 'title', None) or (t.get('title', '') if isinstance(t, dict) else '')
+            titles.append(str(title))
+        
+        # 加载 Skill 内容
+        skillContent = loadSkillContent(self.skillName)
+        skillRules = f"\n<skill>\n{skillContent}\n</skill>" if skillContent else ""
+        
+        # 尝试加载提示词模板
+        template = settings.loadPrompt("sentiment_analysis")
+        
+        if template:
+            prompt = template.format(titles=titles)
+        else:
+            prompt = f"""
 你是社区分析助手。请根据以下话题标题判断社区总体情绪。
+{skillRules}
 只输出一个词：积极 / 中性 / 消极。
 
 话题标题：{titles}
@@ -183,37 +206,40 @@ class AnalyticsAgent(BaseAgent):
             self.logger.warning(f"情绪分析失败: {e}")
             return SentimentType.NEUTRAL
     
-    async def _fetchPostsFromTopics(self, topics: list[dict]) -> list[dict]:
+    async def _fetchPostsFromTopics(self, topics: list) -> list[dict]:
         """
         从话题中获取帖子
-        
-        Args:
-            topics: 话题列表
             
+        Args:
+            topics: 话题列表 (TopicInfo 对象或字典)
+                
         Returns:
             帖子列表
         """
         allPosts: list[dict] = []
-        
+            
         for topic in topics:
-            topicId = topic.get("id")
+            # 支持 TopicInfo 对象和字典两种格式
+            topicId = getattr(topic, 'topicId', None) or getattr(topic, 'id', None)
+            if not topicId and isinstance(topic, dict):
+                topicId = topic.get('id')
             if not topicId:
                 continue
-            
+                
             try:
                 posts = await self.discourseClient.fetchTopicPosts(topicId=int(topicId))
                 allPosts.extend(posts)
             except Exception as e:
-                self.logger.warning(f"获取话题帖子失败 topic={topicId}: {e}")
-        
+                self.logger.debug(f"获取话题帖子失败 topic={topicId}: {e}")
+                    
         return allPosts
     
-    def _countActiveUsers(self, posts: list[dict]) -> int:
+    def _countActiveUsers(self, posts: list) -> int:
         """
         统计活跃用户数
         
         Args:
-            posts: 帖子列表
+            posts: 帖子列表 (PostInfo 对象或字典)
             
         Returns:
             活跃用户数量
@@ -221,7 +247,8 @@ class AnalyticsAgent(BaseAgent):
         usernames = set()
         
         for post in posts:
-            username = post.get("username")
+            # 支持 PostInfo 对象和字典两种格式
+            username = getattr(post, 'username', None) or (post.get('username') if isinstance(post, dict) else None)
             if username:
                 usernames.add(str(username).strip())
         
@@ -253,7 +280,10 @@ class AnalyticsAgent(BaseAgent):
         }
         insights.append(sentimentMap.get(sentiment, "社区情绪未知"))
         
-        if activeUserCount > DEFAULT_USER_ACTIVITY_THRESHOLD:
+        # 从配置读取用户活跃阈值
+        userThreshold = settings.getMonitor("postsLimit", 40) // 8
+        
+        if activeUserCount > userThreshold:
             insights.append(f"当前有{activeUserCount}位活跃用户，社区活跃度较高")
         elif activeUserCount > 0:
             insights.append(f"当前有{activeUserCount}位活跃用户，可考虑提升活跃度")

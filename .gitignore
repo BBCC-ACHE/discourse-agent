@@ -58,3 +58,9 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Sensitive files
+cookies.txt
+
+# Screenshots (optional - uncomment if you don't want to track)
+# docs/screenshots/

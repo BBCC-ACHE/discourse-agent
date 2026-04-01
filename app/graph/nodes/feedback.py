@@ -25,7 +25,7 @@ class FeedbackNode:
         """
         self.logger = logging.getLogger("graph.feedback")
     
-    async def __call__(self, state: AgentGraphState) -> dict[str, Any]:
+    async def __call__(self, state: dict[str, Any]) -> dict[str, Any]:
         """
         执行反馈节点逻辑
         
@@ -38,7 +38,9 @@ class FeedbackNode:
         self.logger.info("反馈节点开始执行")
         
         try:
-            feedback = await self._generateFeedback(state)
+            # 将字典状态转换为 AgentGraphState
+            graphState = AgentGraphState(**state) if isinstance(state, dict) else state
+            feedback = await self._generateFeedback(graphState)
             
             self.logger.info(
                 f"反馈生成完成: 洞察={len(feedback.insights)}条, "
@@ -52,11 +54,11 @@ class FeedbackNode:
             
         except Exception as e:
             self.logger.exception(f"反馈节点执行失败: {e}")
-            state.addError(f"反馈生成失败: {str(e)}")
             
             return {
                 "feedback": FeedbackData(),
                 "status": WorkflowStatus.FAILED,
+                "errors": [f"反馈生成失败: {str(e)}"],
             }
     
     async def _generateFeedback(self, state: AgentGraphState) -> FeedbackData:

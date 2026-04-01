@@ -60,17 +60,18 @@ class DiscourseClient:
     def __init__(self, config: DiscourseConfig):
         """
         初始化客户端
-        
+            
         Args:
             config: Discourse 配置对象
         """
         isValid, errorMsg = config.validate()
         if not isValid:
             raise ValueError(f"配置无效: {errorMsg}")
-        
+    
         self.config = config
         self.logger = logging.getLogger("discourse.client")
         self._client: Optional[httpx.AsyncClient] = None
+        self._csrfToken: Optional[str] = None
     
     async def __aenter__(self) -> "DiscourseClient":
         """
@@ -112,7 +113,8 @@ class DiscourseClient:
         return {
             "Api-Key": self.config.apiKey,
             "Api-Username": self.config.apiUsername,
-            "Content-Type": "application/json",
+            "User-Agent": "DiscourseAgent/1.0",
+            "X-Requested-With": "XMLHttpRequest",
             "Accept": "application/json",
         }
     
@@ -135,34 +137,47 @@ class DiscourseClient:
         path: str,
         json: Optional[dict] = None,
         params: Optional[dict] = None,
+        data: Optional[dict] = None,
+        headers: Optional[dict] = None,
     ) -> dict[str, Any]:
         """
         发送请求（带重试机制）
-        
+            
         Args:
             method: HTTP 方法
             path: API 路径
             json: JSON 请求体
             params: 查询参数
-            
+            data: Form-encoded 请求体
+            headers: 额外的请求头
+                
         Returns:
             响应数据
-            
+                
         Raises:
             DiscourseError: 请求失败
         """
         client = await self._ensureClient()
         url = self._buildUrl(path)
-        
+    
         lastError: Optional[Exception] = None
-        
+    
         for attempt in range(self.config.retryCount):
             try:
+                requestHeaders = headers.copy() if headers else {}
+                # 根据数据类型设置 Content-Type
+                if data is not None:
+                    requestHeaders["Content-Type"] = "application/x-www-form-urlencoded"
+                elif json is not None:
+                    requestHeaders["Content-Type"] = "application/json"
+                
                 response = await client.request(
                     method=method,
                     url=url,
                     json=json,
                     params=params,
+                    data=data,
+                    headers=requestHeaders if requestHeaders else None,
                 )
                 
                 if response.status_code >= 500:
@@ -208,6 +223,27 @@ class DiscourseClient:
         if self._client:
             await self._client.aclose()
             self._client = None
+    
+    async def fetchCsrfToken(self) -> str:
+        """
+        获取 CSRF Token
+            
+        Returns:
+            CSRF Token 字符串
+        """
+        client = await self._ensureClient()
+        url = self._buildUrl("/session/csrf.json")
+            
+        try:
+            response = await client.get(url)
+            response.raise_for_status()
+            data = response.json()
+            self._csrfToken = data.get("csrf", "")
+            self.logger.info(f"CSRF Token 获取成功: {self._csrfToken[:30]}...")
+            return self._csrfToken
+        except Exception as e:
+            self.logger.warning(f"CSRF Token 获取失败: {e}")
+            return ""
     
     # ============================================================
     # 话题相关接口
@@ -368,16 +404,23 @@ class DiscourseClient:
         if self.config.dryRun:
             self.logger.info(f"[DRY RUN] 点赞帖子: {postId}")
             return {"dryRun": True, "postId": postId}
+
+        # 获取 CSRF Token 以绕过 CSRF 检查
+        csrfToken = await self.fetchCsrfToken()
+        self.logger.info(f"使用 CSRF Token: {csrfToken[:30] if csrfToken else 'None'}...")
         
+        # Discourse 点赞 API 需要 form-encoded 数据
+        # 同时在请求头中添加 CSRF Token
         result = await self._request(
             method="POST",
             path="/post_actions.json",
-            json={
+            data={
                 "id": postId,
                 "post_action_type_id": 2,
             },
+            headers={"X-CSRF-Token": csrfToken} if csrfToken else None,
         )
-        
+
         self.logger.info(f"点赞帖子成功: postId={postId}")
         return result if result else {"ok": True}
     

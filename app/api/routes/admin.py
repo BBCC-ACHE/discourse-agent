@@ -99,11 +99,7 @@ async def checkDuplicate(title: str, threshold: float = 0.85) -> dict[str, Any]:
     }
 
 
-# ============================================================
 # 调度器管理接口
-# ============================================================
-
-
 @router.get("/scheduler/jobs")
 async def getScheduledJobs() -> dict[str, Any]:
     """

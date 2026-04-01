@@ -12,6 +12,8 @@ from app.config import settings
 from app.services.discourse import DiscourseClient, DiscourseConfig
 from app.repositories import TopicHistoryChromaRepository
 from app.models.domain.topic import TopicHistory
+from app.graph.workflow import createWorkflow
+from langchain_community.llms import Tongyi
 
 
 # 常量定义
@@ -86,6 +88,8 @@ class AgentScheduler:
         """
         执行完整的智能体工作流
         
+        使用 LangGraph 编排：监控 -> 决策 -> 执行 -> 反馈
+        
         Returns:
             执行结果
         """
@@ -104,30 +108,64 @@ class AgentScheduler:
         }
         
         try:
+            # 初始化 LLM 服务
+            llmService = None
+            if settings.llmApiKey:
+                self.logger.info("初始化 DashScope LLM 服务...")
+                llmService = Tongyi(
+                    model=settings.llmModel,
+                    dashscope_api_key=settings.llmApiKey,
+                    temperature=0.7,
+                )
+            
+            
             async with DiscourseClient(self._discourseConfig) as client:
-                # 步骤1: 获取社区状态
-                self.logger.info("[步骤1] 获取社区状态...")
-                topics = await client.fetchLatestTopics(limit=10)
-                self.logger.info(f"获取到 {len(topics)} 个话题")
+                # 初始化话题历史记录服务
+                topicHistory = TopicHistoryChromaRepository()
                 
-                # 步骤2: 检查规则引擎
-                self.logger.info("[步骤2] 检查规则引擎...")
-                if settings.ruleEngineEnabled:
-                    # TODO: 集成 RuleEngine
-                    self.logger.info("规则引擎已启用")
+                # 创建 LangGraph 工作流
+                workflow = createWorkflow(
+                    llmService=llmService,
+                    discourseClient=client,
+                    topicHistory=topicHistory,
+                    maxActions=3,
+                    maxReplies=2,
+                )
                 
-                # 步骤3: 执行智能体动作
-                self.logger.info("[步骤3] 执行智能体动作...")
+                # 运行工作流
+                self.logger.info("[LangGraph] 启动工作流...")
+                finalState = await workflow.run()
                 
-                # TODO: 集成 AgentManager 执行完整工作流
-                # 这里暂时只做基础检查
+                # 收集结果
+                results["topicsFetched"] = len(finalState.communityState.candidatePosts)
                 
-                results["topicsFetched"] = len(topics)
-                results["actions"].append({
-                    "type": "monitor",
-                    "status": "completed",
-                    "count": len(topics),
-                })
+                if finalState.decision:
+                    decision = finalState.decision
+                    results["decision"] = {
+                        "createTopic": decision.createTopic is not None,
+                        "likesCount": len(decision.likes),
+                        "repliesCount": len(decision.replies),
+                    }
+                
+                
+                if finalState.executionResult:
+                    execResult = finalState.executionResult
+                    results["actions"] = [
+                        {"type": "like", "count": execResult.likesCount},
+                        {"type": "reply", "count": execResult.repliesCount},
+                    ]
+                    if execResult.createdTopic:
+                        results["actions"].append({"type": "create_topic", "result": execResult.createdTopic})
+                    results["errors"].extend(execResult.errors)
+                
+                
+                if finalState.errors:
+                    results["errors"].extend(finalState.errors)
+                
+                
+                if finalState.status.value == "failed":
+                    results["status"] = "failed"
+                
                 
         except Exception as e:
             self.logger.error(f"工作流执行异常: {e}")
@@ -137,11 +175,15 @@ class AgentScheduler:
         endTime = datetime.now()
         duration = (endTime - startTime).total_seconds()
         
+        
         results["endTime"] = endTime.isoformat()
         results["durationSeconds"] = duration
         
         self.logger.info("=" * 50)
         self.logger.info(f"工作流执行完成，耗时: {duration:.2f}秒")
+        self.logger.info(f"执行动作: {len(results.get('actions', []))} 个")
+        if results.get('errors'):
+            self.logger.warning(f"错误: {results['errors']}")
         self.logger.info("=" * 50)
         
         return results

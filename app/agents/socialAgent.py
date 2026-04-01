@@ -5,13 +5,8 @@ import json
 from app.agents.base import BaseAgent, AgentContext
 from app.models.domain.action import Action, ActionResult
 from app.models.enums.actionType import ActionType
-
-
-# 常量定义
-MAX_LIKES_PER_RUN = 5
-MAX_REPLIES_PER_RUN = 2
-REPLY_MIN_LENGTH = 10
-REPLY_MAX_LENGTH = 1000
+from app.config import settings
+from app.utils.skillLoader import loadSkillContent
 
 
 @dataclass
@@ -46,8 +41,9 @@ class SocialAgent(BaseAgent):
         llmService: Optional[Any] = None,
         ruleEngine: Optional[Any] = None,
         discourseClient: Optional[Any] = None,
-        maxLikes: int = MAX_LIKES_PER_RUN,
-        maxReplies: int = MAX_REPLIES_PER_RUN,
+        maxLikes: Optional[int] = None,
+        maxReplies: Optional[int] = None,
+        skillName: Optional[str] = None,
     ):
         """
         初始化社交互动智能体
@@ -56,8 +52,9 @@ class SocialAgent(BaseAgent):
             llmService: LLM服务实例
             ruleEngine: 规则引擎实例
             discourseClient: Discourse API 客户端
-            maxLikes: 单次最大点赞数
-            maxReplies: 单次最大回复数
+            maxLikes: 单次最大点赞数（默认从配置读取）
+            maxReplies: 单次最大回复数（默认从配置读取）
+            skillName: 专属 Skill 名称（默认从配置读取）
         """
         super().__init__(
             name="SocialAgent",
@@ -65,8 +62,10 @@ class SocialAgent(BaseAgent):
             ruleEngine=ruleEngine,
         )
         self.discourseClient = discourseClient
-        self.maxLikes = maxLikes
-        self.maxReplies = maxReplies
+        # 从配置读取默认值
+        self.maxLikes = maxLikes if maxLikes is not None else settings.getLimit("like", "maxPerRun", 5)
+        self.maxReplies = maxReplies if maxReplies is not None else settings.getLimit("reply", "maxPerRun", 2)
+        self.skillName = skillName or settings.getSkill("socialAgent", "social-agent-skill")
         self.supportedActionTypes = [ActionType.LIKE_POST, ActionType.REPLY_POST]
     
     async def decide(self, context: AgentContext) -> list[Action]:
@@ -208,15 +207,37 @@ class SocialAgent(BaseAgent):
         """
         postsJson = json.dumps(candidatePosts, ensure_ascii=False)
         
+        # 从配置获取参数
+        minLength = settings.getLimit("reply", "minLength", 10)
+        maxLength = settings.getLimit("reply", "maxLength", 1000)
+        
+        # 加载 Skill 内容
+        from app.utils.skillLoader import loadSkillContent
+        skillContent = loadSkillContent(self.skillName)
+        skillRules = f"\n<skill>\n{skillContent}\n</skill>" if skillContent else ""
+        
+        # 尝试加载提示词模板
+        template = settings.loadPrompt("reply_generation")
+        
+        if template:
+            return template.format(
+                postsJson=postsJson,
+                minLength=minLength,
+                maxLength=maxLength,
+                maxReplies=self.maxReplies,
+            )
+        
+        # 回退到默认提示词
         return f"""
 你是一个社区互动助手，请选择合适的帖子进行回复。
+{skillRules}
 
 可操作帖子（只使用其中出现的post_id/id）：
 {postsJson}
 
 要求：
 1. 回复内容自然，不像机器人模板
-2. 回复内容长度{REPLY_MIN_LENGTH}-{REPLY_MAX_LENGTH}字符
+2. 回复内容长度{minLength}-{maxLength}字符
 3. 最多选择{self.maxReplies}个帖子回复
 
 最终只输出JSON数组：
@@ -254,9 +275,10 @@ class SocialAgent(BaseAgent):
                     content = str(item.get("content", "")).strip()
                     
                     if postId and str(postId).isdigit() and content:
+                        maxLength = settings.getLimit("reply", "maxLength", 1000)
                         decisions.append(ReplyDecision(
                             postId=int(postId),
-                            content=content[:REPLY_MAX_LENGTH],
+                            content=content[:maxLength],
                         ))
                         
         except Exception as e:

@@ -34,13 +34,21 @@ class AgentGraphState(dict):
             **kwargs: 初始状态参数
         """
         super().__init__(**kwargs)
-        self.setdefault("communityState", CommunityState())
-        self.setdefault("decision", ActionDecision())
-        self.setdefault("executionResult", ExecutionResult())
-        self.setdefault("feedback", FeedbackData())
-        self.setdefault("status", WorkflowStatus.PENDING)
-        self.setdefault("errors", [])
-        self.setdefault("metadata", {})
+        # 只有当键不存在时才设置默认值，避免覆盖传入的状态
+        if "communityState" not in self:
+            self["communityState"] = CommunityState()
+        if "decision" not in self:
+            self["decision"] = ActionDecision()
+        if "executionResult" not in self:
+            self["executionResult"] = ExecutionResult()
+        if "feedback" not in self:
+            self["feedback"] = FeedbackData()
+        if "status" not in self:
+            self["status"] = WorkflowStatus.PENDING
+        if "errors" not in self:
+            self["errors"] = []
+        if "metadata" not in self:
+            self["metadata"] = {}
     
     @property
     def communityState(self) -> CommunityState:

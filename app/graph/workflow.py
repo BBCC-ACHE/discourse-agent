@@ -9,6 +9,7 @@ from app.graph.nodes.monitor import MonitorNode
 from app.graph.nodes.decision import DecisionNode
 from app.graph.nodes.executor import ExecutorNode
 from app.graph.nodes.feedback import FeedbackNode
+from app.agents import AnalyticsAgent, TopicAgent, SocialAgent
 
 
 # 常量定义
@@ -52,6 +53,7 @@ class AgentWorkflow:
         self,
         llmService: Optional[Any] = None,
         discourseClient: Optional[Any] = None,
+        topicHistory: Optional[Any] = None,
         config: Optional[WorkflowConfig] = None,
     ):
         """
@@ -60,10 +62,12 @@ class AgentWorkflow:
         Args:
             llmService: LLM服务实例
             discourseClient: Discourse客户端实例
+            topicHistory: 话题历史记录服务
             config: 工作流配置
         """
         self.llmService = llmService
         self.discourseClient = discourseClient
+        self.topicHistory = topicHistory
         self.config = config or WorkflowConfig()
         self.logger = logging.getLogger("graph.workflow")
         
@@ -90,25 +94,52 @@ class AgentWorkflow:
     
     def _initializeNodes(self) -> None:
         """
-        初始化所有节点
+        初始化所有节点，包括智能体实例
         """
-        self._monitorNode = MonitorNode(            
+        # 创建智能体实例
+        analyticsAgent = AnalyticsAgent(
+            llmService=self.llmService,
             discourseClient=self.discourseClient,
         )
-        
+            
+        topicAgent = TopicAgent(
+            llmService=self.llmService,
+            discourseClient=self.discourseClient,
+            topicHistory=self.topicHistory,
+        )
+            
+        socialAgent = SocialAgent(
+            llmService=self.llmService,
+            discourseClient=self.discourseClient,
+            maxLikes=self.config.maxActions,
+            maxReplies=self.config.maxReplies,
+        )
+            
+        # 注入智能体到节点
+        self._monitorNode = MonitorNode(            
+            analyticsAgent=analyticsAgent,
+            discourseClient=self.discourseClient,
+            topicHistory=self.topicHistory,
+        )
+                
         self._decisionNode = DecisionNode(
+            topicAgent=topicAgent,
+            socialAgent=socialAgent,
             llmService=self.llmService,
             maxActions=self.config.maxActions,
             maxReplies=self.config.maxReplies,
         )
-        
+                
         self._executorNode = ExecutorNode(
+            topicAgent=topicAgent,
+            socialAgent=socialAgent,
             discourseClient=self.discourseClient,
+            topicHistory=self.topicHistory,
         )
-        
+    
         self._feedbackNode = FeedbackNode()
-        
-        self.logger.debug("节点初始化完成")
+    
+        self.logger.info("节点初始化完成（已注入智能体实例）")
     
     def _buildGraph(self) -> StateGraph:
         """
@@ -117,7 +148,10 @@ class AgentWorkflow:
         Returns:
             编译后的状态图
         """
-        builder = StateGraph(AgentGraphState)
+        from langgraph.graph import StateGraph as LGS
+        
+        # 使用普通字典作为状态模式
+        builder = LGS(dict)
         
         builder.add_node("monitor", self._monitorNode)
         builder.add_node("decision", self._decisionNode)
@@ -147,12 +181,24 @@ class AgentWorkflow:
         
         self.logger.info("工作流开始运行")
         
-        state = AgentGraphState(**(initialState or {}))
+        state = initialState or {}
         
         try:
-            result = await self._graph.ainvoke(state)
+            # LangGraph 需要一个字典作为输入
+            inputState = dict(initialState) if initialState else {}
             
-            finalState = AgentGraphState(**result)
+            result = await self._graph.ainvoke(inputState)
+            
+            # LangGraph ainvoke 返回的是最终状态字典
+            self.logger.info(f"LangGraph 结果类型: {type(result)}")
+            
+            if result is None:
+                self.logger.warning("LangGraph 返回 None，创建空状态")
+                return AgentGraphState()
+            
+            # 过滤掉 None 值
+            filteredResult = {k: v for k, v in result.items() if v is not None}
+            finalState = AgentGraphState(**filteredResult)
             
             self.logger.info(f"工作流运行完成: 状态={finalState.status.value}")
             
@@ -161,10 +207,11 @@ class AgentWorkflow:
         except Exception as e:
             self.logger.exception(f"工作流运行失败: {e}")
             
-            state.addError(f"工作流执行异常: {str(e)}")
-            state.status = WorkflowStatus.FAILED
+            errorState = AgentGraphState()
+            errorState.addError(f"工作流执行异常: {str(e)}")
+            errorState.status = WorkflowStatus.FAILED
             
-            return state
+            return errorState
     
     async def runStream(self, initialState: Optional[dict[str, Any]] = None):
         """
@@ -261,6 +308,7 @@ class AgentWorkflow:
 def createWorkflow(
     llmService: Optional[Any] = None,
     discourseClient: Optional[Any] = None,
+    topicHistory: Optional[Any] = None,
     maxActions: int = DEFAULT_MAX_ACTIONS,
     maxReplies: int = DEFAULT_MAX_REPLIES,
 ) -> AgentWorkflow:
@@ -270,6 +318,7 @@ def createWorkflow(
     Args:
         llmService: LLM服务实例
         discourseClient: Discourse客户端实例
+        topicHistory: 话题历史记录服务
         maxActions: 单次最大动作数
         maxReplies: 单次最大回复数
         
@@ -280,11 +329,12 @@ def createWorkflow(
         maxActions=maxActions,
         maxReplies=maxReplies,
     )
-    
+
     workflow = AgentWorkflow(
         llmService=llmService,
         discourseClient=discourseClient,
+        topicHistory=topicHistory,
         config=config,
     )
-    
+
     return workflow.build()

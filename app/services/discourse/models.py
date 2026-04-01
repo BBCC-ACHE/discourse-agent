@@ -181,6 +181,8 @@ class PostInfo:
         createdAt: 创建时间
         likeCount: 点赞数
         replyCount: 回复数
+        yours: 是否为当前用户的帖子
+        actionsSummary: 动作摘要（包含点赞状态）
     """
     postId: int
     topicId: int = 0
@@ -191,6 +193,8 @@ class PostInfo:
     createdAt: str = ""
     likeCount: int = 0
     replyCount: int = 0
+    yours: bool = False
+    actionsSummary: list[dict] = field(default_factory=list)
 
     @classmethod
     def fromDict(cls, data: dict[str, Any]) -> "PostInfo":
@@ -213,6 +217,8 @@ class PostInfo:
             createdAt=data.get("created_at", ""),
             likeCount=data.get("like_count", 0),
             replyCount=data.get("reply_count", 0),
+            yours=data.get("yours", False),
+            actionsSummary=data.get("actions_summary", []),
         )
 
 

@@ -5,14 +5,8 @@ import json
 from app.agents.base import BaseAgent, AgentContext
 from app.models.domain.action import Action, ActionResult
 from app.models.enums.actionType import ActionType
-
-
-# 常量定义
-TOPIC_MIN_TITLE_LENGTH = 5
-TOPIC_MAX_TITLE_LENGTH = 255
-TOPIC_MIN_CONTENT_LENGTH = 10
-TOPIC_MAX_CONTENT_LENGTH = 10000
-DEFAULT_CATEGORY_ID = 1
+from app.config import settings
+from app.utils.skillLoader import loadSkillContent
 
 
 @dataclass
@@ -47,6 +41,7 @@ class TopicAgent(BaseAgent):
         ruleEngine: Optional[Any] = None,
         discourseClient: Optional[Any] = None,
         topicHistory: Optional[Any] = None,
+        skillName: Optional[str] = None,
     ):
         """
         初始化发帖智能体
@@ -56,6 +51,7 @@ class TopicAgent(BaseAgent):
             ruleEngine: 规则引擎实例
             discourseClient: Discourse API 客户端
             topicHistory: 话题历史记录服务
+            skillName: 专属 Skill 名称（默认从配置读取）
         """
         super().__init__(
             name="TopicAgent",
@@ -64,6 +60,7 @@ class TopicAgent(BaseAgent):
         )
         self.discourseClient = discourseClient
         self.topicHistory = topicHistory
+        self.skillName = skillName or settings.getSkill("topicAgent", "topic-agent-skill")
         self.supportedActionTypes = [ActionType.CREATE_TOPIC]
     
     async def decide(self, context: AgentContext) -> list[Action]:
@@ -111,7 +108,12 @@ class TopicAgent(BaseAgent):
         
         title = action.metadata.get("title", "")
         content = action.content or ""
-        categoryId = action.metadata.get("categoryId", DEFAULT_CATEGORY_ID)
+        categoryId = action.metadata.get("categoryId")
+        
+        # 如果没有指定分类，使用配置中的默认分类
+        if not categoryId:
+            from app.config import settings
+            categoryId = settings.discourseDefaultCategoryId
         
         if not self._validateTopic(title, content):
             return ActionResult(
@@ -124,11 +126,20 @@ class TopicAgent(BaseAgent):
             result = await self.discourseClient.createTopic(
                 title=title,
                 raw=content,
-                category=categoryId,
+                categoryId=categoryId,
             )
             
             if self.topicHistory:
-                await self.topicHistory.add(title)
+                from app.models.domain.topic import TopicHistory
+                from datetime import datetime
+                topicId = result.get("topic_id") or result.get("id") or 0
+                history = TopicHistory(
+                    topicId=topicId,
+                    title=title,
+                    content=content,
+                    createdAt=datetime.now(),
+                )
+                await self.topicHistory.add(history)
             
             return ActionResult(
                 success=True,
@@ -188,8 +199,39 @@ class TopicAgent(BaseAgent):
         hotTopics = context.communityState.get("hotTopics", [])
         sentiment = context.communityState.get("sentiment", "中性")
         
+        # 从配置获取参数
+        minTitleLength = settings.getLimit("topic", "minTitleLength", 5)
+        maxTitleLength = settings.getLimit("topic", "maxTitleLength", 255)
+        minContentLength = settings.getLimit("topic", "minContentLength", 10)
+        maxContentLength = settings.getLimit("topic", "maxContentLength", 10000)
+        topicDomains = settings.getTopicDomains()
+        
+        # 加载 Skill 内容
+        skillContent = loadSkillContent(self.skillName)
+        skillRules = f"\n<skill>\n{skillContent}\n</skill>" if skillContent else ""
+        
+        # 尝试加载提示词模板
+        template = settings.loadPrompt("topic_generation")
+        
+        if template:
+            # 使用模板
+            return template.format(
+                hotTopics=hotTopics,
+                sentiment=sentiment,
+                recentTitles=recentTitles,
+                communityName="社区",
+                topicDomains=topicDomains,
+                minTitleLength=minTitleLength,
+                maxTitleLength=maxTitleLength,
+                minContentLength=minContentLength,
+                maxContentLength=maxContentLength,
+            )
+        
+        
+        # 回退到默认提示词
         return f"""
 你是一个社区话题创作者，请根据社区状态生成一个新话题。
+{skillRules}
 
 社区状态：
 - 热门话题：{hotTopics}
@@ -197,10 +239,10 @@ class TopicAgent(BaseAgent):
 - 最近已发话题（禁止重复）：{recentTitles}
 
 要求：
-1. 话题多样化：优先生活/技术/代码/学习/职场/效率等不同主题
+1. 话题多样化：优先{topicDomains}
 2. 必须避免与最近已发主题重复或近似
-3. 标题长度{TOPIC_MIN_TITLE_LENGTH}-{TOPIC_MAX_TITLE_LENGTH}字符
-4. 内容长度{TOPIC_MIN_CONTENT_LENGTH}-{TOPIC_MAX_CONTENT_LENGTH}字符
+3. 标题长度{minTitleLength}-{maxTitleLength}字符
+4. 内容长度{minContentLength}-{maxContentLength}字符
 
 最终只输出JSON：
 {{"title": "话题标题", "content": "话题内容"}}
@@ -251,10 +293,16 @@ class TopicAgent(BaseAgent):
         if not title or not content:
             return False
         
-        if len(title) < TOPIC_MIN_TITLE_LENGTH or len(title) > TOPIC_MAX_TITLE_LENGTH:
+        # 从配置获取参数
+        minTitleLength = settings.getLimit("topic", "minTitleLength", 5)
+        maxTitleLength = settings.getLimit("topic", "maxTitleLength", 255)
+        minContentLength = settings.getLimit("topic", "minContentLength", 10)
+        maxContentLength = settings.getLimit("topic", "maxContentLength", 10000)
+        
+        if len(title) < minTitleLength or len(title) > maxTitleLength:
             return False
         
-        if len(content) < TOPIC_MIN_CONTENT_LENGTH or len(content) > TOPIC_MAX_CONTENT_LENGTH:
+        if len(content) < minContentLength or len(content) > maxContentLength:
             return False
         
         return True

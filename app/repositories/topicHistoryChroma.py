@@ -180,10 +180,10 @@ class TopicHistoryChromaRepository(TopicHistoryRepository):
     async def getRecent(self, limit: int = 20) -> list[TopicHistory]:
         """
         获取最近N个话题
-        
+            
         Args:
             limit: 最大返回数量
-            
+                
         Returns:
             话题历史列表（按时间倒序）
         """
@@ -191,20 +191,33 @@ class TopicHistoryChromaRepository(TopicHistoryRepository):
         result = self._collection.get(
             limit=min(limit * 2, 100),  # 多取一些用于排序
         )
-        
+    
         if not result["metadatas"]:
             return []
-        
+    
         # 转换并按时间排序
         topics = [
             TopicHistory.fromDict(metadata)
             for metadata in result["metadatas"]
         ]
-        
+    
         # 按创建时间倒序排序
         topics.sort(key=lambda t: t.createdAt, reverse=True)
-        
+    
         return topics[:limit]
+    
+    async def getRecentTitles(self, limit: int = 20) -> list[str]:
+        """
+        获取最近N个话题的标题列表
+            
+        Args:
+            limit: 最大返回数量
+                
+        Returns:
+            话题标题列表（按时间倒序）
+        """
+        topics = await self.getRecent(limit=limit)
+        return [t.title for t in topics]
     
     async def isDuplicate(
         self,

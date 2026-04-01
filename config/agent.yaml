@@ -1,0 +1,48 @@
+# Discourse Agent 配置文件
+# 用户可以通过修改此文件定制智能体行为
+
+agent:
+  name: "美好身材社区助手"
+  version: "1.0.0"
+
+# 行为限制配置
+limits:
+  topic:
+    minTitleLength: 5
+    maxTitleLength: 255
+    minContentLength: 10
+    maxContentLength: 10000
+  reply:
+    minLength: 10
+    maxLength: 1000
+    maxPerRun: 2
+  like:
+    maxPerRun: 5
+  action:
+    maxPerRun: 3
+
+# 监控配置
+monitor:
+  topicsLimit: 20
+  postsLimit: 40
+
+# 调度配置
+schedule:
+  intervalHours: 1
+  maxTopicsPerRun: 5
+
+# 提示词模板路径
+prompts:
+  topicGeneration: "prompts/topic_generation.txt"
+  replyGeneration: "prompts/reply_generation.txt"
+  sentimentAnalysis: "prompts/sentiment_analysis.txt"
+  decision: "prompts/decision.txt"
+
+# Skill 配置
+skills:
+  topicAgent: "topic-agent-skill"        # TopicAgent 专属 Skill
+  socialAgent: "social-agent-skill"        # SocialAgent 专属 Skill
+  analyticsAgent: "analytics-agent-skill"  # AnalyticsAgent 专属 Skill
+
+# 话题主题域（用于话题生成）
+topicDomains: "健身计划/营养饮食/运动装备/减肥经验/增肌训练/健美比赛/健康生活方式"

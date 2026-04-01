@@ -150,8 +150,12 @@ async def runAgentWorkflow(backgroundTasks: BackgroundTasks) -> dict[str, Any]:
     Returns:
         任务启动确认
     """
-    # TODO: 集成 AgentManager 执行完整工作流
-    # backgroundTasks.add_task(run_full_workflow)
+    from app.tasks import getScheduler
+    
+    scheduler = getScheduler()
+    
+    # 后台执行工作流
+    backgroundTasks.add_task(scheduler.runAgentWorkflow)
     
     return {
         "status": "accepted",

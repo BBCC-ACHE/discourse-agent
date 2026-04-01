@@ -74,15 +74,18 @@ class TopicHistory:
         Returns:
             包含所有属性的字典
         """
-        return {
+        result = {
             "topicId": self.topicId,
             "title": self.title,
             "categoryId": self.categoryId,
             "categoryName": self.categoryName,
-            "tags": self.tags,
             "createdAt": self.createdAt.isoformat(),
             "content": self.content,
         }
+        # Chroma 不接受空列表，只在有标签时才添加
+        if self.tags:
+            result["tags"] = self.tags
+        return result
     
     @classmethod
     def fromDict(cls, data: dict) -> "TopicHistory":
